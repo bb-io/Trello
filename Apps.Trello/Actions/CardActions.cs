@@ -166,11 +166,19 @@ public class CardActions(InvocationContext invocationContext, IFileManagementCli
         {
             throw new PluginMisconfigurationException("Card description must not exceed 15000 characters. Please check the input description.");
         }
+        if (string.IsNullOrWhiteSpace(input.CardName))
+        {
+            throw new PluginMisconfigurationException("Card name cannot be empty. Please check the input and try again");
+        }
+
         var board = await GetBoardData(list.BoardId);
         await board.Lists.Refresh();
 
-        var card = await board.Lists.First(l => l.Id == list.ListId).Cards
-            .Add(input.CardName, input.CardDescription, Position.Top, input.DueDate);
+        var trelloList = board.Lists.FirstOrDefault(l => l.Id == list.ListId)
+            ?? throw new PluginMisconfigurationException($"List with ID '{list.ListId}' was not found on the board. Please check the input and try again");
+
+        var card = await TrelloErrorHandler.ExecuteAsync(() =>
+            trelloList.Cards.Add(input.CardName, input.CardDescription, Position.Top, input.DueDate));
 
         return new(card);
     }
@@ -195,7 +203,17 @@ public class CardActions(InvocationContext invocationContext, IFileManagementCli
 
         if (!string.IsNullOrEmpty(input.Url))
         {
-            attachment = await card.Attachments.Add(input.Url, input.Name);
+            var url = input.Url.Trim();
+            if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) ||
+                (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
+            {
+                var preview = url.Length > 200 ? url[..200] + "..." : url;
+                throw new PluginMisconfigurationException(
+                    $"The provided URL is not valid: '{preview}'. Please provide an absolute http(s) URL. " +
+                    "If this value comes from a previous step in your flow, check that the step did not fail or return an error message");
+            }
+
+            attachment = await TrelloErrorHandler.ExecuteAsync(() => card.Attachments.Add(url, input.Name));
         }
         else if (input.File != null)
         {
@@ -212,7 +230,7 @@ public class CardActions(InvocationContext invocationContext, IFileManagementCli
                 fileData = ms.ToArray();
             }
 
-            attachment = await card.Attachments.Add(fileData, fileName);
+            attachment = await TrelloErrorHandler.ExecuteAsync(() => card.Attachments.Add(fileData, fileName));
         }
         else
         {
@@ -260,6 +278,10 @@ public class CardActions(InvocationContext invocationContext, IFileManagementCli
         {
             throw new PluginApplicationException("Error occured while updating card", ex);
         }
+        catch (Exception ex) when (TrelloErrorHandler.Translate(ex) is { } translated)
+        {
+            throw translated;
+        }
         catch (Exception ex)
         {
             throw new PluginApplicationException(ex.Message);
@@ -268,7 +290,7 @@ public class CardActions(InvocationContext invocationContext, IFileManagementCli
     
     [Action("Delete card", Description = "Delete specific card")]
     public Task DeleteCard([ActionParameter] CardRequest input)
-        => new Card(input.CardId).Delete();
+        => TrelloErrorHandler.ExecuteAsync(() => new Card(input.CardId).Delete());
 
     [Action("Add reaction to comment")]
     public async Task ReactToComment([ActionParameter] CommentReactionRequest input)
@@ -277,7 +299,9 @@ public class CardActions(InvocationContext invocationContext, IFileManagementCli
 
         var card = new Card(input.CardId);
         await card.Comments.Refresh();
-        await card.Comments.First(x => x.Data.Text == input.textComment).Reactions.Add(emoji);
+        var comment = card.Comments.FirstOrDefault(x => x.Data.Text == input.textComment)
+            ?? throw new PluginMisconfigurationException($"Comment with text '{input.textComment}' was not found on the card. Please check the input and try again");
+        await TrelloErrorHandler.ExecuteAsync(() => comment.Reactions.Add(emoji));
         await card.Refresh();
         await card.List.Refresh();
 

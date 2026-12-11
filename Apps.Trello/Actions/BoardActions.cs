@@ -2,8 +2,10 @@
 using Apps.Trello.Models.Entities;
 using Apps.Trello.Models.Requests.Board;
 using Apps.Trello.Models.Responses.Board;
+using Apps.Trello.Utils;
 using Blackbird.Applications.Sdk.Common;
 using Blackbird.Applications.Sdk.Common.Actions;
+using Blackbird.Applications.Sdk.Common.Exceptions;
 using Blackbird.Applications.Sdk.Common.Invocation;
 using Manatee.Trello;
 
@@ -39,7 +41,12 @@ public class BoardActions(InvocationContext invocationContext) : TrelloActions(i
     public async Task<CreateBoardResponse> CreateBoard([ActionParameter] CreateBoardRequest input)
     {
         var me = await Client.Me();
-        var board = await me.Boards.Add(input.Name, input.Description);
+        if (string.IsNullOrWhiteSpace(input.Name))
+        {
+            throw new PluginMisconfigurationException("Board name cannot be empty. Please check the input and try again");
+        }
+
+        var board = await TrelloErrorHandler.ExecuteAsync(() => me.Boards.Add(input.Name, input.Description));
         
         return new(board);
     }    

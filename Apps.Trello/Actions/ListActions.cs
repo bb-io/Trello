@@ -3,8 +3,10 @@ using Apps.Trello.Models.Entities;
 using Apps.Trello.Models.Requests.Board;
 using Apps.Trello.Models.Requests.List;
 using Apps.Trello.Models.Responses.List;
+using Apps.Trello.Utils;
 using Blackbird.Applications.Sdk.Common;
 using Blackbird.Applications.Sdk.Common.Actions;
+using Blackbird.Applications.Sdk.Common.Exceptions;
 using Blackbird.Applications.Sdk.Common.Invocation;
 using Manatee.Trello;
 
@@ -36,8 +38,13 @@ public class ListActions(InvocationContext invocationContext) : TrelloActions(in
     [Action("Create list", Description = "Create list on board")]
     public async Task<ListEntity> CreateList([ActionParameter] CreateListRequest input)
     {
+        if (string.IsNullOrWhiteSpace(input.ListName))
+        {
+            throw new PluginMisconfigurationException("List name cannot be empty. Please check the input and try again");
+        }
+
         var board = await GetBoardData(input.BoardId);
-        var list = await board.Lists.Add(input.ListName, Position.Bottom);
+        var list = await TrelloErrorHandler.ExecuteAsync(() => board.Lists.Add(input.ListName, Position.Bottom));
 
         return new(list);
     }
